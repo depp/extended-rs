@@ -63,9 +63,13 @@ impl Extended {
     pub fn to_f64(&self) -> f64 {
         const INFINITY: u64 = (MAX_EXPONENT_64 as u64) << 52;
         const NAN: u64 = u64::MAX >> 1;
+        const FRACTION_MASK: u64 = (1 << 63) - 1;
         let exponent = i32::from(self.sign_exponent) & 0x7fff;
         let bits = if exponent == 0x7fff {
-            if self.fraction == 0 {
+            // In both SANE (Apple Numerics Manual, Table 2-7) and x87 80-bit
+            // extended formats, exponent 0x7fff with a zero 63-bit fractional
+            // part represents infinity regardless of the explicit integer bit.
+            if (self.fraction & FRACTION_MASK) == 0 {
                 INFINITY
             } else {
                 NAN
@@ -193,11 +197,7 @@ mod test {
     use super::*;
 
     fn equal_f64(x: f64, y: f64) -> bool {
-        if x.is_nan() {
-            y.is_nan()
-        } else {
-            x == y
-        }
+        x.is_sign_positive() == y.is_sign_positive() && (x == y || (x.is_nan() && y.is_nan()))
     }
 
     #[test]
@@ -217,8 +217,9 @@ mod test {
             (16383, (1 << 63) + (3 << 10), 1.0000000000000004),
             // Rounds to next exponent.
             (16381, u64::MAX, 0.5),
-            // Is infinity.
+            // Is infinity (both SANE i=0 and x87/SANE i=1 encodings).
             (32767, 0, f64::INFINITY),
+            (32767, 1 << 63, f64::INFINITY),
             // Out of range.
             (32000, 1 << 63, f64::INFINITY),
             (32000, u64::MAX, f64::INFINITY),
@@ -229,7 +230,9 @@ mod test {
             (0, 0, 0.0),
             // NaN.
             (32767, 1, f64::NAN),
-            (32767, 1 << 63, f64::NAN),
+            (32767, 1 << 62, f64::NAN),
+            (32767, (1 << 63) | 1, f64::NAN),
+            (32767, 3 << 62, f64::NAN),
             // Smallest normal.
             (15361, 1 << 63, 2.2250738585072014e-308),
             // Subnormal.
@@ -327,5 +330,21 @@ mod test {
         if failed {
             panic!("test failed");
         }
+    }
+
+    #[test]
+    fn test_special_bytes() {
+        let pos_inf_be = Extended::from_be_bytes([0x7f, 0xff, 0x80, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(pos_inf_be.to_f64(), f64::INFINITY);
+
+        let neg_inf_le = Extended::from_le_bytes([0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0xff]);
+        assert_eq!(neg_inf_le.to_f64(), f64::NEG_INFINITY);
+
+        let qnan_le = Extended::from_le_bytes([0, 0, 0, 0, 0, 0, 0, 0xc0, 0xff, 0x7f]).to_f64();
+        assert!(qnan_le.is_nan() && qnan_le.is_sign_positive());
+
+        let neg_qnan_be =
+            Extended::from_be_bytes([0xff, 0xff, 0xc0, 0, 0, 0, 0, 0, 0, 0]).to_f64();
+        assert!(neg_qnan_be.is_nan() && neg_qnan_be.is_sign_negative());
     }
 }

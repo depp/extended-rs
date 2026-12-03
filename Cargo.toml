@@ -1,6 +1,6 @@
 [package]
 name = "extended"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 authors = ["Dietrich Epp <code-author@moria.us>"]
 readme = "README.md"
